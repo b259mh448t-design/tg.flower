@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Lilies Gift</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #050505;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    if (window.Telegram && window.Telegram.WebApp) {
+      const tg = window.Telegram.WebApp;
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor?.('#050505');
+      tg.setBackgroundColor?.('#050505');
+    }
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    // Текст, из которого собирается силуэт (можешь поменять на свой)
+    const corpus = 'ЛЮБЛЮ ТЕБЯ МЕЧТА СВЕТ СИЯНИЕ ЦВЕТ ЛИЛИЯ НЕЖНОСТЬ ';
+    const cols = 76;
+    const rows = 84;
+
+    let w = 0, h = 0, dpr = 1;
+    let cells = [];
+    let t0 = performance.now();
+
+    function smoothstep(edge0, edge1, x) {
+      const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    // Маска лилии (нормализованные координаты x: [-1, 1], y: [-1, 1])
+    function lilyMask(x, y) {
+      // Верхний бутон / чаша лилии
+      const topBowl = Math.pow(x / 0.62, 2) + Math.pow((y + 0.36) / 0.44, 2);
+      // Левый и правый отгибающиеся лепестки
+      const leftPetal = Math.pow((x + 0.42) / 0.36, 2) + Math.pow((y + 0.14) / 0.25, 2);
+      const rightPetal = Math.pow((x - 0.42) / 0.36, 2) + Math.pow((y + 0.14) / 0.25, 2);
+      // Нижние лепестки вокруг основания
+      const lowerCup = Math.pow(x / 0.45, 2) + Math.pow((y - 0.02) / 0.28, 2);
+
+      // Вырез в центре сверху для реалистичной формы лилии
+      const notch = Math.pow(x / 0.14, 2) + Math.pow((y + 0.56) / 0.22, 2);
+      const inFlower = (topBowl < 1.05 || leftPetal < 0.92 || rightPetal < 0.92 || lowerCup < 0.85) && notch > 0.72;
+
+      // Стебель
+      const stemCurve = 0.08 * Math.sin(y * 3.2 - 0.6);
+      const inStem = y > 0.05 && y < 0.96 && Math.abs(x - stemCurve) < 0.045;
+
+      // Листья на стебле
+      const leaf1 = y > 0.36 && y < 0.64 && Math.abs((x - stemCurve) + (y - 0.45) * 0.65) < 0.085 && x < stemCurve + 0.03;
+      const leaf2 = y > 0.56 && y < 0.82 && Math.abs((x - stemCurve) - (y - 0.64) * 0.55) < 0.075 && x > stemCurve - 0.03;
+
+      if (inFlower) return { type: 'flower', strength: 1 - Math.min(1, topBowl) * 0.35 };
+      if (inStem) return { type: 'stem', strength: 0.9 };
+      if (leaf1 || leaf2) return { type: 'leaf', strength: 0.75 };
+      return null;
+    }
+
+    function buildCells() {
+      cells = [];
+      let idx = 0;
+      for (let r = 0; r < rows; r++) {
+        const ny = (r / (rows - 1)) * 2 - 1;
+        for (let c = 0; c < cols; c++) {
+          const nx = (c / (cols - 1)) * 2 - 1;
+          const m = lilyMask(nx, ny);
+          if (!m) continue;
+
+          // Лёгкий «шум» по краям как на скриншоте
+          const jitter = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
+          const rnd = jitter - Math.floor(jitter);
+          if (m.type === 'flower' && rnd < 0.14) continue;
+
+          const ch = corpus[idx % corpus.length].trim() || '✦';
+          idx++;
+
+          const delay = 0.15 + (1 - (ny + 1) * 0.5) * 0.45 + rnd * 0.35;
+          cells.push({
+            c, r, nx, ny,
+            type: m.type,
+            ch,
+            delay,
+            phase: rnd * Math.PI * 2,
+            twinkle: 0.4 + rnd * 0.9
+          });
+        }
+      }
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+    buildCells();
+
+    window.addEventListener('pointerdown', () => {
+      t0 = performance.now();
+    });
+
+    function draw(now) {
+      const elapsed = (now - t0) / 1000;
+      const progress = Math.min(1.4, elapsed / 2.6);
+
+      ctx.fillStyle = '#050505';
+      ctx.fillRect(0, 0, w, h);
+
+      const boxW = Math.min(w * 0.92, 520);
+      const boxH = Math.min(h * 0.84, 760);
+      const ox = (w - boxW) / 2;
+      const oy = (h - boxH) / 2;
+
+      const cellW = boxW / cols;
+      const cellH = boxH / rows;
+      const fontSize = Math.max(8, Math.min(cellW * 1.15, cellH * 1.05));
+
+      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        const bloom = smoothstep(cell.delay, cell.delay + 0.35, progress);
+        if (bloom <= 0.01) continue;
+
+        const flicker = 0.72 + 0.28 * Math.sin(elapsed * 2.2 * cell.twinkle + cell.phase);
+        const alpha = bloom * flicker;
+
+        const x = ox + (cell.c + 0.5) * cellW + (1 - bloom) * (cell.nx * 18);
+        const y = oy + (cell.r + 0.5) * cellH + (1 - bloom) * 14;
+
+        if (cell.type === 'flower') {
+          const warm = Math.max(0, Math.min(1, (-cell.ny + 0.2) * 0.9));
+          const rCol = Math.round(235 + 20 * warm);
+          const gCol = Math.round(135 + 75 * warm);
+          const bCol = Math.round(115 + 65 * (1 - warm));
+          ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${alpha})`;
+        } else {
+          ctx.fillStyle = `rgba(110, 175, 115, ${alpha * 0.92})`;
+        }
+
+        ctx.fillText(cell.ch, x, y);
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
